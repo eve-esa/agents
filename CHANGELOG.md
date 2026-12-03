@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.7](https://github.com/eve-esa/agents/compare/v0.5.6...v0.5.7) (2026-12-03)
+
+
+### Fixed
+
+* **deep:** show each file link alone ([#26](https://github.com/eve-esa/agents/issues/26)) ([8a6022c](https://github.com/eve-esa/agents/commit/8a6022c79061e3a96a44967521ffc4f563b4ff72))
+
 ## [0.5.6](https://github.com/eve-esa/agents/compare/v0.5.5...v0.5.6) (2026-11-19)
 
 
