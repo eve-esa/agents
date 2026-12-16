@@ -62,11 +62,9 @@ class DeepAgent(AgentGraph):
 
     def __init__(self) -> None:
         super().__init__()
-        react = ReactAgent().prompts
+        base = ReactAgent().prompts.get("system") or ""
         addendum = self.prompts.get("addendum") or ""
-        for key in ("system", "system_external"):
-            parts = (react.get(key) or "", addendum)
-            self.prompts[key] = "\n".join(p.strip() for p in parts if p.strip())
+        self.prompts["system"] = "\n".join(p.strip() for p in (base, addendum) if p.strip())
 
     def compile(
         self,
