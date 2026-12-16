@@ -21,7 +21,7 @@ from ..policies import (
     make_llm_fallback_error_handler,
     mark_fallback,
 )
-from ..utils import tiktoken_counter
+from ..utils import DEFAULT_CONTEXT_WINDOW, tiktoken_counter, trim_budget
 
 _DEFAULT_MAX_TOKENS = 16_384
 
@@ -47,6 +47,7 @@ class SimpleChatAgent(AgentGraph):
         history: Optional[List[Any]] = None,
         summary: Optional[str] = None,
         max_tokens: int = _DEFAULT_MAX_TOKENS,
+        context_window: int = DEFAULT_CONTEXT_WINDOW,
         fallback_llm=None,
         llm_run_timeout: Optional[float] = DEFAULT_LLM_RUN_TIMEOUT,
         llm_idle_timeout: Optional[float] = DEFAULT_LLM_IDLE_TIMEOUT,
@@ -55,6 +56,7 @@ class SimpleChatAgent(AgentGraph):
     ):
         instruction = self.instruction_text(history=history, summary=summary)
         has_fallback = fallback_llm is not None
+        max_tokens = trim_budget(max_tokens, context_window)
         # Deliberately ignore *tools* — this graph never binds or invokes tools.
 
         def _build_messages(state: AgentMessagesState):

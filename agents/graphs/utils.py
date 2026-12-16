@@ -15,6 +15,8 @@ import string
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
+from langchain_core.utils.function_calling import convert_to_openai_tool
+
 _TEXT_TOOL_CALL_MARKER = "[TOOL_CALLS]"
 
 
@@ -590,6 +592,42 @@ def strip_content_from_tool_call_messages(
         else m
         for m in messages
     ]
+
+
+# ─── Token budget ─────────────────────────────────────────────────────────────
+
+# Window assumed for a model that reports none.
+DEFAULT_CONTEXT_WINDOW = 128_000
+# Tokens of the window kept free for the answer.
+DEFAULT_OUTPUT_RESERVE = 8_000
+
+
+def prompt_budget(
+    context_window: int, output_reserve: int = DEFAULT_OUTPUT_RESERVE
+) -> int:
+    """Tokens a prompt may use in *context_window*, with room left to answer.
+
+    The reserve is at most a quarter of the window, so a very small model
+    still gets a usable prompt.
+    """
+    if context_window <= 0:
+        raise ValueError(f"context_window must be positive, got {context_window}.")
+    return context_window - min(output_reserve, context_window // 4)
+
+
+def trim_budget(
+    max_tokens: int, context_window: int, tools: Optional[Iterable[Any]] = None
+) -> int:
+    """*max_tokens*, lowered to what fits *context_window* beside the tools.
+
+    ``trim_messages`` does not count the tool schemas, and every request
+    carries them.
+    """
+    budget = prompt_budget(context_window)
+    schemas = [convert_to_openai_tool(tool) for tool in tools or []]
+    if schemas:
+        budget -= len(json.dumps(schemas, default=str)) // 4
+    return min(max_tokens, max(budget, context_window // 4))
 
 
 # ─── Token counting ───────────────────────────────────────────────────────────

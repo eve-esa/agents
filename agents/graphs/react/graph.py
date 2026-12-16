@@ -28,6 +28,7 @@ from ..policies import (
     mark_fallback,
 )
 from ..utils import (
+    DEFAULT_CONTEXT_WINDOW,
     MALFORMED_TOOL_CALL_ANSWER,
     MALFORMED_TOOL_CALL_RETRIES,
     clock_context,
@@ -36,6 +37,7 @@ from ..utils import (
     structure_model_reply,
     tiktoken_counter,
     tool_names,
+    trim_budget,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,7 @@ class ReactAgent(AgentGraph):
         history: Optional[List[Any]] = None,
         summary: Optional[str] = None,
         max_tokens: int = _DEFAULT_MAX_TOKENS,
+        context_window: int = DEFAULT_CONTEXT_WINDOW,
         fallback_llm=None,
         llm_run_timeout: Optional[float] = DEFAULT_LLM_RUN_TIMEOUT,
         llm_idle_timeout: Optional[float] = DEFAULT_LLM_IDLE_TIMEOUT,
@@ -84,6 +87,7 @@ class ReactAgent(AgentGraph):
         )
         has_fallback = fallback_llm_bound is not None
         bound_names = tool_names(tools)
+        max_tokens = trim_budget(max_tokens, context_window, tools)
 
         # shared invocation logic
         async def _invoke(state: AgentMessagesState, llm_bound):

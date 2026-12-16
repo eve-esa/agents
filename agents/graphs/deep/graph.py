@@ -31,6 +31,7 @@ from .middleware import (
     DEFAULT_TRUNCATE_ARGS_MAX_CHARS,
     build_eve_middleware,
     filesystem_keeping_offload,
+    tool_result_budget,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,12 +103,13 @@ class DeepAgent(AgentGraph):
 
         *llm_idle_timeout* is not enforced here; the provider client's read
         timeout covers stalled streams.  When the prompt reaches
-        *summary_trigger_fraction* of *context_window*, older messages are
-        summarized and the last *summary_keep_fraction* stays verbatim.  The
+        *summary_trigger_fraction* of *context_window*, or leaves too little
+        of it for the answer, older messages are summarized and the last *summary_keep_fraction* stays verbatim.  The
         cut does not split a tool call from its results.  ``write_file`` and
         ``edit_file`` arguments in the older part are shortened first.  The
         thread keeps every message.  A tool result above
-        *tool_result_max_tokens* tokens is written to
+        *tool_result_max_tokens* tokens, lowered in proportion for a window
+        under the default, is written to
         ``/large_tool_results/`` on *backend*, which must keep that path for
         the life of the thread.  ``None`` leaves every result in the thread.
         A subagent's own ``FilesystemMiddleware`` keeps its backend and
@@ -116,6 +118,9 @@ class DeepAgent(AgentGraph):
         """
         if backend is None:
             backend = default_backend()
+        tool_result_max_tokens = tool_result_budget(
+            tool_result_max_tokens, context_window
+        )
 
         def eve_middleware(agent: Optional[str] = None):
             return build_eve_middleware(

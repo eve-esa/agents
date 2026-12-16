@@ -63,11 +63,13 @@ from ..policies import (
     mark_fallback,
 )
 from ..utils import (
+    DEFAULT_CONTEXT_WINDOW,
     MALFORMED_TOOL_CALL_ANSWER,
     MALFORMED_TOOL_CALL_RETRIES,
     clock_context,
     malformed_reply_errors,
     prepare_model_messages,
+    prompt_budget,
     structure_model_reply,
     tiktoken_counter,
     tool_names,
@@ -356,7 +358,6 @@ class EveCompatMiddleware(AgentMiddleware):
 # The chat models have no ``profile.max_input_tokens``, so the fractions
 # below are turned into token counts against this window.  Deep Agents would
 # otherwise fall back to a 170,000 token trigger.
-DEFAULT_CONTEXT_WINDOW = 128_000
 DEFAULT_SUMMARY_TRIGGER_FRACTION = 0.85
 DEFAULT_SUMMARY_KEEP_FRACTION = 0.10
 DEFAULT_SUMMARY_MAX_TOKENS = 2_000
@@ -407,6 +408,8 @@ def _capped_summarizer(model: BaseChatModel, summary_max_tokens: int) -> BaseCha
     return model.model_copy(update={"max_tokens": summary_max_tokens})
 
 
+# Room for the summary prompt itself, beside the messages it summarizes.
+SUMMARY_PROMPT_TOKENS = 1_000
 # Smallest chunk the chunked summary sends.  Below it the prompt and the
 # running summary take most of any window, so the overflow is raised instead.
 MIN_SUMMARY_CHUNK_TOKENS = 1_000
@@ -440,17 +443,25 @@ class _ChunkedSummary:
     """Refine plan for an older part that does not fit one summary call.
 
     Each step is the running summary, then the next messages that fit the
-    budget.  The first budget is half the token count of the whole part; an
-    overflow halves it and the same chunk is sent again, smaller.  A message
-    over the budget is cut by characters.  Below
+    budget.  The first budget is half the token count of the whole part, at
+    most *max_tokens*; an overflow halves it and the same chunk is sent again,
+    smaller.  A message over the budget is cut by characters.  Below
     ``MIN_SUMMARY_CHUNK_TOKENS`` the overflow is raised.
     """
 
-    def __init__(self, messages: List[Any], token_counter: Callable) -> None:
+    def __init__(
+        self,
+        messages: List[Any],
+        token_counter: Callable,
+        max_tokens: Optional[int] = None,
+    ) -> None:
         self._count = token_counter
         self._pending = list(messages)
         self._rest: List[Any] = []
-        self._budget = max(1, token_counter(self._pending) // 2)
+        budget = token_counter(self._pending) // 2
+        if max_tokens is not None:
+            budget = min(budget, max_tokens)
+        self._budget = max(1, budget)
         self.summary: Optional[str] = None
 
     def step(self) -> Optional[List[Any]]:
@@ -492,7 +503,8 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
 
     Its ``name`` replaces the deepagents ``SummarizationMiddleware`` in place,
     on the main agent and on every declarative subagent.  Trigger and keep are
-    token counts, ``context_window`` times the fractions.  ``write_file`` and
+    token counts, ``context_window`` times the fractions.  The trigger also
+    leaves room for the answer (``prompt_budget``).  ``write_file`` and
     ``edit_file`` arguments in the older part are shortened first; the parent
     summarizes only when the prompt is still over the trigger.  The cut keeps
     each tool call with its results.  The thread keeps every message.
@@ -506,11 +518,12 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
     ``{messages}``.  System messages in the older part are not sent to the
     summarizer, so a summary never restates an instruction.
 
-    When the summary call is rejected as over the summarizer's context
-    window, the older part is summarized in chunks instead: each call gets the
-    running summary and the next chunk (see :class:`_ChunkedSummary`).  The
-    trigger counts tokens approximately, and a model with a smaller window can
-    take over a thread, so a single call is not guaranteed to fit.
+    When the older part is too large for one call, or the summary call is
+    rejected as over the summarizer's context window, it is summarized in
+    chunks instead: each call gets the running summary and the next chunk
+    (see :class:`_ChunkedSummary`).  The trigger counts tokens approximately,
+    and a model with a smaller window can take over a thread, so a single call
+    is not guaranteed to fit.
 
     Around the summary call it writes ``custom`` stream payloads with
     ``event`` set to ``SUMMARY_STREAM_EVENT`` and ``phase`` ``started``, then
@@ -532,7 +545,13 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
         summary_prompt: Optional[str] = None,
         token_counter: Optional[Callable] = None,
     ) -> None:
-        trigger = ("tokens", _token_budget(context_window, summary_trigger_fraction))
+        trigger = (
+            "tokens",
+            min(
+                _token_budget(context_window, summary_trigger_fraction),
+                prompt_budget(context_window),
+            ),
+        )
         keep = ("tokens", _token_budget(context_window, summary_keep_fraction))
         prompt_kwargs: dict = {}
         if summary_prompt:
@@ -560,6 +579,9 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
         )
         self._recall_note = (recall_note or "").strip()
         self._message_id_key = message_id_key
+        self._summary_input_tokens = prompt_budget(
+            context_window, summary_max_tokens + SUMMARY_PROMPT_TOKENS
+        )
 
     @property
     def name(self) -> str:
@@ -593,9 +615,15 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
             }
         )
 
+    def _exceeds_one_call(self, messages: List[Any]) -> bool:
+        """One summary call would be rejected, so do not send it."""
+        return self.token_counter(messages) > self._summary_input_tokens
+
     def _create_summary(self, messages_to_summarize: List[Any]) -> str:
         self._write_summary_event("started", messages_to_summarize)
         try:
+            if self._exceeds_one_call(messages_to_summarize):
+                return self._chunked_summary(messages_to_summarize)
             try:
                 return super()._create_summary(messages_to_summarize)
             except Exception as exc:
@@ -608,6 +636,8 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
     async def _acreate_summary(self, messages_to_summarize: List[Any]) -> str:
         self._write_summary_event("started", messages_to_summarize)
         try:
+            if self._exceeds_one_call(messages_to_summarize):
+                return await self._achunked_summary(messages_to_summarize)
             try:
                 return await super()._acreate_summary(messages_to_summarize)
             except Exception as exc:
@@ -619,10 +649,12 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
 
     def _chunked_summary(self, messages: List[Any]) -> str:
         logger.warning(
-            "Summary of %d messages overflowed the summarizer; summarizing in chunks",
+            "Older part of %d messages does not fit one summary call; summarizing in chunks",
             len(messages),
         )
-        plan = _ChunkedSummary(messages, self.token_counter)
+        plan = _ChunkedSummary(
+            messages, self.token_counter, self._summary_input_tokens
+        )
         while (step := plan.step()) is not None:
             try:
                 plan.summarized(super()._create_summary(step))
@@ -634,10 +666,12 @@ class EveSummarizationMiddleware(SummarizationMiddleware):
 
     async def _achunked_summary(self, messages: List[Any]) -> str:
         logger.warning(
-            "Summary of %d messages overflowed the summarizer; summarizing in chunks",
+            "Older part of %d messages does not fit one summary call; summarizing in chunks",
             len(messages),
         )
-        plan = _ChunkedSummary(messages, self.token_counter)
+        plan = _ChunkedSummary(
+            messages, self.token_counter, self._summary_input_tokens
+        )
         while (step := plan.step()) is not None:
             try:
                 plan.summarized(await super()._acreate_summary(step))
@@ -740,6 +774,20 @@ def tool_error_message(exc: Exception, request: ToolCallRequest) -> str:
 
 # Same default as deepagents ``FilesystemMiddleware``.
 DEFAULT_TOOL_RESULT_MAX_TOKENS = 20_000
+# Below it a stub and one ``read_file`` page would hold too little to be useful.
+MIN_TOOL_RESULT_TOKENS = 1_000
+
+
+def tool_result_budget(limit: Optional[int], context_window: int) -> Optional[int]:
+    """*limit*, lowered in proportion for a window under the default.
+
+    The last tool result cannot be summarized, so on a small model one result
+    under *limit* could fill the window.  ``None`` stays off.
+    """
+    if not limit or context_window >= DEFAULT_CONTEXT_WINDOW:
+        return limit
+    share = limit * context_window // DEFAULT_CONTEXT_WINDOW
+    return min(limit, max(share, MIN_TOOL_RESULT_TOKENS))
 
 
 def _text_tokens(text: str, token_counter: Optional[Callable]) -> int:

@@ -35,6 +35,7 @@ from agents.graphs.deep import graph as deep_graph  # noqa: E402
 from langchain.agents.middleware import ModelRequest, ModelResponse  # noqa: E402
 
 from agents.graphs.deep.middleware import (  # noqa: E402
+    tool_result_budget,
     DEFAULT_TOOL_RESULT_MAX_TOKENS,
     EveCompatMiddleware,
     EveSummarizationMiddleware,
@@ -601,8 +602,9 @@ def test_over_the_trigger_summarizes_and_keeps_the_tail() -> None:
         context_window=_WINDOW,
         recall_note="Use search_history to recover a dropped fact.",
     )
-    old = "oldfact " * 8_000
-    newer = "newerfact " * 8_000
+    # Together over the trigger, and the older part fits one summary call.
+    old = "oldfact " * 3_000
+    newer = "newerfact " * 3_000
     asyncio.run(
         graph.ainvoke(
             {
@@ -679,9 +681,9 @@ def test_a_second_summary_keeps_the_start_of_the_first_range() -> None:
         graph.ainvoke(
             {
                 "messages": [
-                    HumanMessage("oldfact " * 8_000, additional_kwargs={"eve_message_id": "a"}),
+                    HumanMessage("oldfact " * 3_000, additional_kwargs={"eve_message_id": "a"}),
                     AIMessage("x"),
-                    HumanMessage("newerfact " * 8_000, additional_kwargs={"eve_message_id": "b"}),
+                    HumanMessage("newerfact " * 3_000, additional_kwargs={"eve_message_id": "b"}),
                     AIMessage("y"),
                     HumanMessage("q", additional_kwargs={"eve_message_id": "c"}),
                 ]
@@ -891,6 +893,58 @@ def test_the_sync_summary_is_built_in_chunks_too() -> None:
 
 class BadRequest(ModelInvalidRequestError):
     status_code = 400
+
+
+def test_an_older_part_over_the_window_is_never_sent_whole() -> None:
+    llm = _windowed(30_000)
+    middleware = EveSummarizationMiddleware(llm, StateBackend(), context_window=8_000)
+    summary = asyncio.run(middleware._acreate_summary(_older_part()))
+    assert all(len(_joined(call)) <= llm.max_chars for call in llm.calls)
+    _assert_refined(llm, summary)
+
+
+def test_the_trigger_leaves_room_for_the_answer_on_a_small_window() -> None:
+    def trigger(window: int) -> tuple:
+        return EveSummarizationMiddleware(
+            _windowed(1), StateBackend(), context_window=window
+        )._lc_helper.trigger
+
+    assert trigger(32_000) == ("tokens", 24_000)
+    assert trigger(128_000) == ("tokens", 108_800)
+
+
+@pytest.mark.parametrize(
+    ("limit", "window", "expected"),
+    [
+        (20_000, 128_000, 20_000),
+        (20_000, 1_000_000, 20_000),
+        (20_000, 32_000, 5_000),
+        (20_000, 4_000, 1_000),
+        (500, 4_000, 500),
+        (None, 32_000, None),
+    ],
+)
+def test_the_tool_result_limit_follows_a_small_window(limit, window, expected) -> None:
+    assert tool_result_budget(limit, window) == expected
+
+
+def test_a_tool_result_that_fits_the_default_is_offloaded_on_a_small_window() -> None:
+    @tool
+    def search(q: str) -> str:
+        """Search."""
+        return "word " * 8_000
+
+    def result(**kwargs) -> str:
+        llm = _model(
+            ScriptedModel,
+            AIMessage(content="", tool_calls=[{"name": "search", "args": {"q": "x"}, "id": "s1"}]),
+            AIMessage("done"),
+        )
+        messages = asyncio.run(_run(_compile(llm, tools=[search], **kwargs)))
+        return next(m.content for m in messages if isinstance(m, ToolMessage))
+
+    assert "/large_tool_results/" not in result()
+    assert "/large_tool_results/" in result(context_window=32_000)
 
 
 def test_a_summary_error_that_is_not_an_overflow_is_raised() -> None:
