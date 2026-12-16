@@ -21,14 +21,14 @@ dependencies = [
 
 [project.optional-dependencies]
 deep = [
-    "deepagents>=0.7.35,<0.8",
-    "langchain>=1.4.7,<2",
+    "deepagents>=0.7.35,<0.7.46",
+    "langchain>=1.4.7,<1.6",
 ]
 dev = [
     "pytest>=8,<9",
     "build>=1,<2",
-    "deepagents>=0.7.35,<0.8",
-    "langchain>=1.4.7,<2",
+    "deepagents>=0.7.35,<0.7.46",
+    "langchain>=1.4.7,<1.6",
 ]
 
 [project.urls]
