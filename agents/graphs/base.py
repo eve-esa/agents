@@ -4,8 +4,10 @@ Only depends on langchain-core + langgraph + PyYAML + standard library.
 No backend (src.*) imports. Safe to use in standalone scripts/notebooks.
 """
 
+import copy
 import inspect
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -109,6 +111,20 @@ _ROLE_LABELS: Dict[str, str] = {
 }
 
 
+def _keep_marked(text: str, tag: str) -> str:
+    """Drop the ``[[tag]]`` markers and keep the text between them."""
+    return re.sub(rf"(?m)^[ \t]*\[\[/?{tag}\]\]\n|\[\[/?{tag}\]\]", "", text)
+
+
+def _drop_marked(text: str, tag: str) -> str:
+    """Drop the ``[[tag]]`` markers and the text between them."""
+    return re.sub(
+        rf"(?ms)^\[\[{tag}\]\]\n.*?^\[\[/{tag}\]\]\n|\[\[{tag}\]\].*?\[\[/{tag}\]\]",
+        "",
+        text,
+    )
+
+
 class AgentGraph:
     """Base class for pluggable agent graphs.
 
@@ -166,7 +182,27 @@ class AgentGraph:
             return {}
         if not isinstance(data, dict):
             return {}
-        return dict(data)
+        prompts = dict(data)
+        system = prompts.get("system")
+        if isinstance(system, str):
+            prompts["system"] = _drop_marked(_keep_marked(system, "identity"), "external")
+            prompts["system_external"] = _keep_marked(
+                _drop_marked(system, "identity"), "external"
+            )
+        return prompts
+
+    def without_identity(self) -> "AgentGraph":
+        """A copy whose system prompt does not say the model is EVE.
+
+        For a user's own external model: EVE's name, makers and purpose do not
+        describe it. Rules about tools, the clock, safety and format stay.
+        """
+        clone = copy.copy(self)
+        clone.prompts = dict(self.prompts)
+        external = clone.prompts.get("system_external")
+        if external:
+            clone.prompts["system"] = external
+        return clone
 
     # ── History formatting ────────────────────────────────────────────────────
 

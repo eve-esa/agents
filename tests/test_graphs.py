@@ -5,9 +5,11 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from agents import __version__
+from agents.graphs.deep.graph import DeepAgent
 from agents.graphs.react.graph import ReactAgent
 from agents.graphs.simple.graph import SimpleChatAgent
 
@@ -61,3 +63,49 @@ def test_instruction_text_prepends_history() -> None:
     assert text is not None
     assert text.startswith("User: ping\n\n")
     assert text.endswith(body)
+
+
+@pytest.mark.parametrize("graph", [ReactAgent, DeepAgent])
+def test_an_external_model_is_not_told_it_is_eve(graph) -> None:
+    agent = graph()
+    eve = agent.prompts["system"]
+
+    system = agent.without_identity().prompts["system"]
+
+    for text in (
+        "You are EVE",
+        "## Your Identity",
+        "Pi School",
+        "Imperative Space",
+        "Mistral AI",
+        "Φ-lab",
+        "## Your Purpose",
+        "identity section",
+        "ESA's values",
+    ):
+        assert text in eve, text
+        assert text not in system, text
+    # The rules that do not depend on who answers are the same.
+    for text in (
+        "## Use Your Tools",
+        "## Current Date and Live Information",
+        "## Core Operating Principles",
+        "**Avoid Toxic or Harmful Content**",
+        "### Document retrieval",
+        "## Response Format Guidelines",
+    ):
+        assert text in eve and text in system, text
+    assert system.startswith("You are an AI assistant")
+    assert agent.prompts["system"] == eve
+
+
+def test_deep_keeps_its_addendum_without_the_identity() -> None:
+    assert "## Sandbox" in DeepAgent().without_identity().prompts["system"]
+
+
+@pytest.mark.parametrize("graph", [ReactAgent, DeepAgent, SimpleChatAgent])
+def test_no_identity_marker_reaches_a_model(graph) -> None:
+    agent = graph()
+    for built in (agent, agent.without_identity()):
+        assert built.prompts["system"].strip()
+        assert "[[" not in built.prompts["system"]
