@@ -251,7 +251,8 @@ class EveRetryMiddleware(ModelRetryMiddleware):
 class EveCompatMiddleware(AgentMiddleware):
     """Keep ``ReactAgent`` request and response handling.
 
-    - Puts ``clock_context()`` before the system prompt on every call.
+    - Puts ``clock_context()`` after the system prompt on every call, so the
+      static prompt stays a cacheable prefix on a new day too.
     - Tool history stays structured on the request copy: old ``[TOOL_CALLS]``
       text becomes structured calls, every call gets exactly one result
       (Mistral rejects it otherwise), invalid calls go out as structured
@@ -726,9 +727,9 @@ def _with_clock(system: Optional[SystemMessage]) -> SystemMessage:
     if system is None:
         return SystemMessage(content=clock)
     if isinstance(system.content, str):
-        content: Any = f"{clock}\n{system.content}" if system.content else clock
+        content: Any = f"{system.content}\n\n{clock}" if system.content else clock
     else:
-        content = [{"type": "text", "text": clock}, *system.content]
+        content = [*system.content, {"type": "text", "text": clock}]
     return system.model_copy(update={"content": content})
 
 

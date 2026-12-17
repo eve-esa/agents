@@ -260,7 +260,9 @@ def test_system_prompt_has_clock() -> None:
     system = llm.calls[0][0]
     text = system.content if isinstance(system.content, str) else str(system.content)
     assert "## Clock" in text
-    assert text.index("## Clock") < text.index("You are EVE")
+    # The clock goes last, so a new day keeps the prompt a cacheable prefix.
+    assert text.index("You are EVE") < text.index("## Clock")
+    assert text.rindex("\n## ") == text.index("\n## Clock")
     assert "eo-literature-review" not in text
 
 
