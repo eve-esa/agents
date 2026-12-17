@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import tomllib
 from pathlib import Path
+from typing import Any, List
 
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
 from agents import __version__
 from agents.graphs.react.graph import ReactAgent
@@ -61,3 +65,30 @@ def test_instruction_text_prepends_history() -> None:
     assert text is not None
     assert text.startswith("User: ping\n\n")
     assert text.endswith(body)
+
+
+class _RecordingModel(FakeMessagesListChatModel):
+    calls: List[Any] = []
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def _agenerate(self, messages, *args, **kwargs):
+        self.calls.append(messages)
+        return await super()._agenerate(messages, *args, **kwargs)
+
+
+def test_react_clock_follows_static_prompt() -> None:
+    # The clock changes on every call. The provider reuses its prompt cache
+    # only up to the first token that differs, so the clock goes last.
+    agent = ReactAgent()
+    llm = _RecordingModel(responses=[AIMessage("ok")], calls=[])
+    graph = agent.compile(llm=llm, tools=[], checkpointer=InMemorySaver())
+    asyncio.run(
+        graph.ainvoke(
+            {"messages": [HumanMessage("hi")]}, {"configurable": {"thread_id": "t"}}
+        )
+    )
+    text = llm.calls[0][0].content
+    assert text.startswith(agent.prompts["system"].strip())
+    assert text.rindex("\n## ") == text.index("\n## Clock")

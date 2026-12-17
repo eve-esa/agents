@@ -26,6 +26,11 @@ def clock_context(now: Optional[datetime] = None) -> str:
 
     Call it on every model invocation, not at compile time, so cached graphs
     and resumed threads do not keep the date on which they were compiled.
+
+    Put it after the static instructions, never before them. The timestamp
+    changes on every call, and the provider reuses its prompt cache only up
+    to the first token that differs. A clock at the top makes the whole
+    prompt new on every request.
     """
     now = now or datetime.now(timezone.utc)
     return (

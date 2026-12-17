@@ -88,9 +88,11 @@ class ReactAgent(AgentGraph):
         # shared invocation logic
         async def _invoke(state: AgentMessagesState, llm_bound):
             messages = list(state["messages"])
+            # Clock last: it changes on every call, and the provider
+            # caches the prompt only up to the first token that differs.
             system_instruction = clock_context()
             if instruction:
-                system_instruction += "\n" + instruction
+                system_instruction = instruction + "\n\n" + system_instruction
             messages = [SystemMessage(content=system_instruction)] + messages
 
             if trim_messages is not None:
