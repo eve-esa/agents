@@ -252,7 +252,7 @@ class EveCompatMiddleware(AgentMiddleware):
     """Keep ``ReactAgent`` request and response handling.
 
     - Puts ``clock_context()`` after the system prompt on every call, so the
-      static prompt stays a cacheable prefix.
+      static prompt stays a cacheable prefix on a new day too.
     - Tool history stays structured on the request copy: old ``[TOOL_CALLS]``
       text becomes structured calls, every call gets exactly one result
       (Mistral rejects it otherwise), invalid calls go out as structured

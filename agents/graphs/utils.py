@@ -22,26 +22,26 @@ _TEXT_TOOL_CALL_MARKER = "[TOOL_CALLS]"
 
 
 def clock_context(now: Optional[datetime] = None) -> str:
-    """Return the ``## Clock`` system-prompt section for the current UTC instant.
+    """Return the ``## Clock`` system-prompt section for the current UTC date.
 
     Call it on every model invocation, not at compile time, so cached graphs
     and resumed threads do not keep the date on which they were compiled.
 
-    Put it after the static instructions, never before them. The timestamp
-    changes on every call, and the provider reuses its prompt cache only up
-    to the first token that differs. A clock at the top makes the whole
-    prompt new on every request.
+    The section holds the date only, never the time. The provider reuses its
+    prompt cache only up to the first token that differs, so a clock that
+    changes on every call makes everything after it new on every request.
+    A date changes once a day. Put the section after the static instructions,
+    so a new day keeps those cached too.
     """
     now = now or datetime.now(timezone.utc)
     return (
         "## Clock\n"
-        f"Current UTC timestamp: {now.isoformat(timespec='seconds')}\n"
         f"Current UTC date: {now.date().isoformat()}\n"
         f"Current UTC year: {now.year}\n"
         "Use this clock for the current date/year and relative dates, "
         "not the knowledge cutoff or dates in conversation history. "
-        "For local requests, interpret this instant in the requested "
-        "location's timezone.\n"
+        "It gives no time of day, and the date in the requested location "
+        "can differ from the UTC date by one day.\n"
     )
 
 

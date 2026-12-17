@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import tomllib
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List
 
@@ -12,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agents import __version__
+from agents.graphs.utils import clock_context
 from agents.graphs.react.graph import ReactAgent
 from agents.graphs.simple.graph import SimpleChatAgent
 
@@ -79,8 +81,8 @@ class _RecordingModel(FakeMessagesListChatModel):
 
 
 def test_react_clock_follows_static_prompt() -> None:
-    # The clock changes on every call. The provider reuses its prompt cache
-    # only up to the first token that differs, so the clock goes last.
+    # The provider reuses its prompt cache only up to the first token that
+    # differs, so the clock goes last.
     agent = ReactAgent()
     llm = _RecordingModel(responses=[AIMessage("ok")], calls=[])
     graph = agent.compile(llm=llm, tools=[], checkpointer=InMemorySaver())
@@ -92,3 +94,15 @@ def test_react_clock_follows_static_prompt() -> None:
     text = llm.calls[0][0].content
     assert text.startswith(agent.prompts["system"].strip())
     assert text.rindex("\n## ") == text.index("\n## Clock")
+
+
+def test_clock_is_the_same_all_day() -> None:
+    # A clock that changes on every call makes the provider reprocess every
+    # token after it, conversation history included.
+    morning = datetime(2026, 12, 17, 0, 0, 1, tzinfo=timezone.utc)
+    night = datetime(2026, 12, 17, 23, 59, 59, tzinfo=timezone.utc)
+    clock = clock_context(morning)
+    assert clock == clock_context(night)
+    assert "Current UTC date: 2026-12-17" in clock
+    assert "Current UTC year: 2026" in clock
+    assert clock != clock_context(datetime(2026, 12, 18, tzinfo=timezone.utc))
