@@ -8,14 +8,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List
 
+import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agents import __version__
-from agents.graphs.utils import clock_context
+from agents.graphs.deep.graph import DeepAgent
 from agents.graphs.react.graph import ReactAgent
 from agents.graphs.simple.graph import SimpleChatAgent
+from agents.graphs.utils import clock_context
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,3 +108,49 @@ def test_clock_is_the_same_all_day() -> None:
     assert "Current UTC date: 2026-12-17" in clock
     assert "Current UTC year: 2026" in clock
     assert clock != clock_context(datetime(2026, 12, 18, tzinfo=timezone.utc))
+
+
+@pytest.mark.parametrize("graph", [ReactAgent, DeepAgent])
+def test_an_external_model_is_not_told_it_is_eve(graph) -> None:
+    agent = graph()
+    eve = agent.prompts["system"]
+
+    system = agent.without_identity().prompts["system"]
+
+    for text in (
+        "You are EVE",
+        "## Your Identity",
+        "Pi School",
+        "Imperative Space",
+        "Mistral AI",
+        "Φ-lab",
+        "## Your Purpose",
+        "identity section",
+        "ESA's values",
+    ):
+        assert text in eve, text
+        assert text not in system, text
+    # The rules that do not depend on who answers are the same.
+    for text in (
+        "## Use Your Tools",
+        "## Current Date and Live Information",
+        "## Core Operating Principles",
+        "**Avoid Toxic or Harmful Content**",
+        "### Document retrieval",
+        "## Response Format Guidelines",
+    ):
+        assert text in eve and text in system, text
+    assert system.startswith("You are an AI assistant")
+    assert agent.prompts["system"] == eve
+
+
+def test_deep_keeps_its_addendum_without_the_identity() -> None:
+    assert "## Sandbox" in DeepAgent().without_identity().prompts["system"]
+
+
+@pytest.mark.parametrize("graph", [ReactAgent, DeepAgent, SimpleChatAgent])
+def test_no_identity_marker_reaches_a_model(graph) -> None:
+    agent = graph()
+    for built in (agent, agent.without_identity()):
+        assert built.prompts["system"].strip()
+        assert "[[" not in built.prompts["system"]
