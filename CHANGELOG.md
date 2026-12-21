@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.8](https://github.com/eve-esa/agents/compare/v0.5.7...v0.5.8) (2026-12-18)
+
+
+### Added
+
+* leave EVE's identity out for external models ([#30](https://github.com/eve-esa/agents/issues/30)) ([cce7687](https://github.com/eve-esa/agents/commit/cce76876cf7eecd3f918ad6e443a9f031574433c))
+
+
+### Fixed
+
+* **deep:** describe the runtime sandbox ([#33](https://github.com/eve-esa/agents/issues/33)) ([c847bb2](https://github.com/eve-esa/agents/commit/c847bb2657cd824ddfb0317e679fbdca020fb577))
+* **graphs:** keep only the date in the clock ([#31](https://github.com/eve-esa/agents/issues/31)) ([2822f48](https://github.com/eve-esa/agents/commit/2822f480b6e0da97b3cbf24768e3f745fbcfcd16))
+
 ## [0.5.7](https://github.com/eve-esa/agents/compare/v0.5.6...v0.5.7) (2026-12-03)
 
 
